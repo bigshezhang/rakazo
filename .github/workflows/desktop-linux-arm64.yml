@@ -33,11 +33,12 @@ jobs:
           RAKAZO_ALLOW_DEV_SECRETS: '1'
           RAKAZO_DESKTOP_RELEASE: '1'
       - name: Package unsigned ARM64 AppImage without upstream update feed
-        run: >-
-          pnpm --filter @rakazo/desktop exec electron-builder
-          --linux AppImage --arm64 --publish never
-          -c.publish.provider=generic -c.publish.url=https://updates.invalid/rakazo-linux-arm64/
-          '-c.artifactName=Rakazo-${version}-linux-${arch}.${ext}'
+        run: |
+          jq 'del(.build.publish)' apps/desktop/package.json > apps/desktop/package.build.json
+          mv apps/desktop/package.build.json apps/desktop/package.json
+          pnpm --filter @rakazo/desktop exec electron-builder \
+            --linux AppImage --arm64 --publish never \
+            '-c.artifactName=Rakazo-${version}-linux-${arch}.${ext}'
       - name: Verify architecture and Electron startup
         run: |
           set -euo pipefail
@@ -47,6 +48,9 @@ jobs:
           chmod +x "$image"
           cd "$RUNNER_TEMP"
           "$image" --appimage-extract >/dev/null
+          file ./squashfs-root/rakazo | tee /tmp/rakazo-elf.txt
+          grep -qi aarch64 /tmp/rakazo-elf.txt
+          test ! -f ./squashfs-root/resources/app-update.yml
           set +e
           timeout 15s xvfb-run -a ./squashfs-root/AppRun --no-sandbox >rakazo-smoke.log 2>&1
           status=$?

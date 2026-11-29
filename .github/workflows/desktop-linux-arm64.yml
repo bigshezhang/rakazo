@@ -1,0 +1,61 @@
+name: Ubuntu ARM64 desktop client
+on:
+  push:
+    branches: [build/linux-arm64-v0.16.0]
+    paths: ['.github/workflows/desktop-linux-arm64.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  appimage:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: 6e24f7e63a80272b09ce1a5d89c0f33a41682365
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - name: Install dependencies
+        run: |
+          test "$(uname -m)" = aarch64
+          sudo apt-get update
+          sudo apt-get install -y libfuse2t64 xvfb xauth libgtk-3-0t64 libnss3 libgbm1 libasound2t64
+          pnpm install --frozen-lockfile
+      - run: pnpm db:generate
+        env:
+          DATABASE_URL: postgres://rakazo:rakazo@127.0.0.1:5433/rakazo
+      - run: pnpm --filter @rakazo/web build && pnpm --filter @rakazo/desktop build
+        env:
+          RAKAZO_ALLOW_DEV_SECRETS: '1'
+          RAKAZO_DESKTOP_RELEASE: '1'
+      - name: Package unsigned ARM64 AppImage without upstream update feed
+        run: >-
+          pnpm --filter @rakazo/desktop exec electron-builder
+          --linux AppImage --arm64 --publish never
+          -c.publish.provider=generic -c.publish.url=https://updates.invalid/rakazo-linux-arm64/
+          '-c.artifactName=Rakazo-${version}-linux-${arch}.${ext}'
+      - name: Verify architecture and Electron startup
+        run: |
+          set -euo pipefail
+          image=$(realpath apps/desktop/out/Rakazo-*-linux-arm64.AppImage)
+          file "$image" | tee /tmp/rakazo-file.txt
+          grep -qi aarch64 /tmp/rakazo-file.txt
+          chmod +x "$image"
+          cd "$RUNNER_TEMP"
+          "$image" --appimage-extract >/dev/null
+          set +e
+          timeout 15s xvfb-run -a ./squashfs-root/AppRun --no-sandbox >rakazo-smoke.log 2>&1
+          status=$?
+          set -e
+          cat rakazo-smoke.log
+          test "$status" -eq 124
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rakazo-v0.16.0-ubuntu-arm64-client
+          path: apps/desktop/out/Rakazo-*-linux-arm64.AppImage
+          if-no-files-found: error
+          retention-days: 14
